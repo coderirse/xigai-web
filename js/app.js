@@ -261,8 +261,8 @@ function renderLibraryTab() {
       <div class="progress"><div class="progress-fill" style="width:${pct.toFixed(2)}%"></div></div>
     </button>
     <div class="home-footer">
-      <div class="slogan">One more rep.</div>
-      <div class="copyright">Copyright © 2026 rezfind. All rights reserved.</div>
+      <div class="slogan">For LYQ</div>
+      <div class="copyright">Copyright © 2026 caeamer. All rights reserved.</div>
       <div class="disclaimer">题库内容仅供复习参考</div>
     </div>
   </div>`
