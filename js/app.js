@@ -66,6 +66,7 @@ function isValidBank(data) {
 
 function renderBoot() {
   const app = $('#app')
+  document.documentElement.classList.remove('study-locked')
   const badge = `<div class="brand-badge">${icon('menu_book', 30)}</div>`
   if (ui.boot.phase === 'error') {
     app.innerHTML = `<div class="boot">${badge}<div class="boot-error">${esc(ui.boot.error)}</div><button type="button" class="btn btn-filled" data-action="boot-retry">重试</button></div>`
@@ -154,19 +155,25 @@ function render(opts = {}) {
   }
   // 相邻切题时先留下旧题目的快照，稍后做左右滑动过渡（对应 App 的 Pager 动画）
   let slide = null
+  let sameQuestion = false
   if (route.name === 'study' && ui.study?.session) {
     const s = ui.study.session
     const prev = ui.lastStudyNav
-    if (prev && prev.sessionId === s.id && prev.index !== s.currentIndex && Math.abs(s.currentIndex - prev.index) === 1) {
-      const oldArea = document.querySelector('.question-area')
-      if (oldArea) {
-        slide = { forward: s.currentIndex > prev.index, clone: oldArea.cloneNode(true), rect: oldArea.getBoundingClientRect() }
+    if (prev && prev.sessionId === s.id) {
+      if (prev.index === s.currentIndex) sameQuestion = true
+      else if (Math.abs(s.currentIndex - prev.index) === 1) {
+        const oldArea = document.querySelector('.question-area')
+        if (oldArea) {
+          slide = { forward: s.currentIndex > prev.index, clone: oldArea.cloneNode(true), rect: oldArea.getBoundingClientRect() }
+        }
       }
     }
     ui.lastStudyNav = { sessionId: s.id, index: s.currentIndex }
   } else {
     ui.lastStudyNav = null
   }
+  const prevAreaEl = route.name === 'study' ? document.querySelector('.question-area') : null
+  const prevAreaScroll = prevAreaEl ? prevAreaEl.scrollTop : 0
   const section = route.name === 'tabs' ? `tabs:${route.tab}` : route.name
   const sectionChanged = ui.lastSection != null && ui.lastSection !== section
   ui.lastSection = section
@@ -174,6 +181,7 @@ function render(opts = {}) {
   const main = renderMain(route)
   const key = computeViewKey(route)
   const prevY = window.scrollY
+  document.documentElement.classList.toggle('study-locked', route.name === 'study')
   $('#app').innerHTML = `<header class="topbar">${topbar}</header><main id="main"${sectionChanged ? ' class="view-enter"' : ''}>${main}</main>`
   const scrollMode = opts.scroll || 'auto'
   let targetY = prevY
@@ -181,7 +189,11 @@ function render(opts = {}) {
   else if (scrollMode === 'auto' && key !== ui.lastKey) targetY = 0
   window.scrollTo(0, targetY)
   ui.lastKey = key
-  if (route.name === 'study') updateCountdownDom()
+  if (route.name === 'study') {
+    updateCountdownDom()
+    const area = document.querySelector('.question-area')
+    if (area) area.scrollTop = sameQuestion && opts.scroll !== 'top' ? prevAreaScroll : 0
+  }
   if (slide) playQuestionSlide(slide)
   if (route.name === 'study') animateReveal()
 }
@@ -1606,6 +1618,29 @@ function onVisibilityChange() {
     else updateCountdownDom()
   }
 }
+
+// 可视视口高度：手机浏览器的地址栏/底部工具栏会占掉高度，用 innerHeight 实时同步
+function updateAppHeight() {
+  const h = window.innerHeight || document.documentElement.clientHeight || 0
+  if (h > 0) document.documentElement.style.setProperty('--app-h', `${Math.round(h)}px`)
+}
+
+// 只有「添加到主屏幕」的独立窗口才需要自己处理系统手势区安全边距；浏览器标签页里系统栏由浏览器负责
+function syncStandaloneClass() {
+  const mq = window.matchMedia ? window.matchMedia('(display-mode: standalone)') : null
+  const standalone = (mq && mq.matches) || window.navigator.standalone === true
+  document.documentElement.classList.toggle('standalone', !!standalone)
+}
+
+syncStandaloneClass()
+updateAppHeight()
+try {
+  const standaloneMq = window.matchMedia ? window.matchMedia('(display-mode: standalone)') : null
+  if (standaloneMq && standaloneMq.addEventListener) standaloneMq.addEventListener('change', syncStandaloneClass)
+} catch (_) { /* ignore */ }
+window.addEventListener('resize', updateAppHeight)
+window.addEventListener('orientationchange', () => setTimeout(updateAppHeight, 180))
+if (window.visualViewport) window.visualViewport.addEventListener('resize', updateAppHeight)
 
 document.addEventListener('click', onClick)
 document.addEventListener('change', (e) => {

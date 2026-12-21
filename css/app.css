@@ -2,6 +2,8 @@
 
 :root {
   color-scheme: light dark;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
   --primary: #4355b9;
   --on-primary: #ffffff;
   --primary-container: #dce0ff;
@@ -77,6 +79,12 @@
   }
 }
 
+/* 浏览器标签页里系统栏已由浏览器占好，不再额外加安全区（避免底栏上方多出一截空白） */
+html:not(.standalone) {
+  --safe-top: 0px;
+  --safe-bottom: 0px;
+}
+
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; padding: 0; }
@@ -103,6 +111,7 @@ h1, h2, h3, p { margin: 0; }
   margin: 0 auto;
   min-height: 100vh;
   min-height: 100dvh;
+  min-height: var(--app-h, 100dvh);
   display: flex;
   flex-direction: column;
   background: var(--background);
@@ -118,7 +127,7 @@ h1, h2, h3, p { margin: 0; }
   background: color-mix(in srgb, var(--background) 90%, transparent);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  padding-top: env(safe-area-inset-top);
+  padding-top: var(--safe-top);
 }
 .topbar-inner { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 4px 8px 4px 12px; }
 .topbar-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
@@ -232,7 +241,7 @@ h1, h2, h3, p { margin: 0; }
 .bottom-bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
   display: flex; justify-content: center; pointer-events: none;
-  padding: 24px 0 calc(10px + env(safe-area-inset-bottom));
+  padding: 24px 0 calc(10px + var(--safe-bottom));
   background: linear-gradient(to top, var(--background) 62%, transparent);
 }
 .bottom-bar-inner { width: 100%; max-width: 720px; padding: 0 16px; pointer-events: auto; }
@@ -306,7 +315,7 @@ h1, h2, h3, p { margin: 0; }
 .study-bottom {
   position: sticky; bottom: 0; z-index: 10; margin-top: auto;
   display: flex; align-items: center; gap: 2px;
-  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  padding: 8px 10px calc(8px + var(--safe-bottom));
   background: var(--background);
   background: color-mix(in srgb, var(--background) 94%, transparent);
   backdrop-filter: blur(8px);
@@ -382,7 +391,7 @@ h1, h2, h3, p { margin: 0; }
   border-radius: 24px 24px 0 0; box-shadow: 0 -4px 24px rgba(0, 0, 0, .16);
 }
 .sheet-handle { flex: none; width: 32px; height: 4px; border-radius: 2px; background: var(--outline-variant); margin: 8px auto 4px; }
-.sheet-content { padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.sheet-content { padding: 8px 16px calc(20px + var(--safe-bottom)); overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .sheet-title { margin: 4px 0 8px; font-size: 17px; font-weight: 600; }
 .sheet-sub { margin: -4px 0 8px; font-size: 12.5px; color: var(--on-surface-variant); }
 @media (min-width: 640px) {
@@ -439,7 +448,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* ---------- Snackbar ---------- */
 .snackbar {
-  position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 90;
+  position: fixed; left: 50%; bottom: calc(88px + var(--safe-bottom)); z-index: 90;
   transform: translate(-50%, 12px); max-width: min(92vw, 480px);
   padding: 10px 16px; border-radius: 10px; background: #303036; color: #f5f5f5;
   font-size: 13.5px; text-align: center; box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
@@ -479,4 +488,46 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   .overlay, .sheet, .dialog, #main.view-enter, .option.tap-pop, .progress-fill.grow, .checkbox.checked .icon { animation: none !important; }
   .option, .card-cell, .chip, .item-card, .subject-card, .list-item, .icon-btn, .btn { transition: none !important; }
+}
+
+/* ---------- 手机浏览器高度适配：刷题页锁定可视视口，仅题目区滚动 ---------- */
+html.study-locked, html.study-locked body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.study-locked #app {
+  height: 100vh;
+  height: 100dvh;
+  height: var(--app-h, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+}
+html.study-locked #app .topbar { flex: none; }
+html.study-locked #app #main { flex: 1; min-height: 0; overflow: hidden; }
+html.study-locked #app .study-page { flex: 1; height: 100%; min-height: 0; overflow: hidden; }
+html.study-locked #app .question-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-bottom: 20px;
+}
+html.study-locked #app .study-bottom {
+  position: static;
+  margin-top: 0;
+  flex: none;
+  background: var(--background);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 矮屏（手机浏览器地址栏/工具栏占位后）压缩间距，尽量一屏展示更多内容 */
+@media (max-height: 720px) {
+  .topbar-inner { min-height: 48px; padding-top: 2px; padding-bottom: 2px; }
+  .study-controls { padding: 0 16px 6px; }
+  .question-area { padding: 8px 16px 18px; }
+  html.study-locked #app .question-area { padding-top: 8px; padding-bottom: 14px; }
+  .question-content { font-size: 16.5px; }
+  .options { margin-top: 12px; gap: 6px; }
+  .option { padding: 10px 12px; }
+  .reveal-card { margin-top: 12px; }
+  .study-bottom { padding-top: 6px; padding-bottom: calc(6px + var(--safe-bottom)); }
 }
