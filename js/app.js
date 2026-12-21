@@ -22,6 +22,8 @@ const ui = {
   result: null,
   wrong: { showMastered: false },
   lastKey: '',
+  lastSection: null,
+  lastStudyNav: null,
   snackbarTimer: null,
 }
 
@@ -150,11 +152,29 @@ function render(opts = {}) {
       ui.study.qShownAt = performance.now()
     }
   }
+  // 相邻切题时先留下旧题目的快照，稍后做左右滑动过渡（对应 App 的 Pager 动画）
+  let slide = null
+  if (route.name === 'study' && ui.study?.session) {
+    const s = ui.study.session
+    const prev = ui.lastStudyNav
+    if (prev && prev.sessionId === s.id && prev.index !== s.currentIndex && Math.abs(s.currentIndex - prev.index) === 1) {
+      const oldArea = document.querySelector('.question-area')
+      if (oldArea) {
+        slide = { forward: s.currentIndex > prev.index, clone: oldArea.cloneNode(true), rect: oldArea.getBoundingClientRect() }
+      }
+    }
+    ui.lastStudyNav = { sessionId: s.id, index: s.currentIndex }
+  } else {
+    ui.lastStudyNav = null
+  }
+  const section = route.name === 'tabs' ? `tabs:${route.tab}` : route.name
+  const sectionChanged = ui.lastSection != null && ui.lastSection !== section
+  ui.lastSection = section
   const topbar = renderTopbar(route)
   const main = renderMain(route)
   const key = computeViewKey(route)
   const prevY = window.scrollY
-  $('#app').innerHTML = `<header class="topbar">${topbar}</header><main id="main">${main}</main>`
+  $('#app').innerHTML = `<header class="topbar">${topbar}</header><main id="main"${sectionChanged ? ' class="view-enter"' : ''}>${main}</main>`
   const scrollMode = opts.scroll || 'auto'
   let targetY = prevY
   if (scrollMode === 'top') targetY = 0
@@ -162,6 +182,70 @@ function render(opts = {}) {
   window.scrollTo(0, targetY)
   ui.lastKey = key
   if (route.name === 'study') updateCountdownDom()
+  if (slide) playQuestionSlide(slide)
+  if (route.name === 'study') animateReveal()
+}
+
+function prefersReducedMotion() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+}
+
+function playQuestionSlide({ forward, clone, rect }) {
+  if (prefersReducedMotion()) return
+  const newArea = document.querySelector('.question-area')
+  if (!newArea || typeof newArea.animate !== 'function') return
+  const ease = 'cubic-bezier(.22,.75,.25,1)'
+  const duration = 280
+  clone.classList.add('question-ghost')
+  clone.setAttribute('aria-hidden', 'true')
+  clone.style.cssText += `;position:fixed;top:${rect.top}px;left:${rect.left}px;width:${rect.width}px;height:${rect.height}px;margin:0;overflow:hidden;pointer-events:none;z-index:24;background:var(--background);`
+  document.body.appendChild(clone)
+  const outAnim = clone.animate(
+    [
+      { transform: 'translateX(0)', opacity: 1 },
+      { transform: `translateX(${forward ? '-24%' : '24%'})`, opacity: 0 },
+    ],
+    { duration, easing: ease, fill: 'forwards' },
+  )
+  const removeClone = () => clone.remove()
+  outAnim.onfinish = removeClone
+  outAnim.oncancel = removeClone
+  newArea.animate(
+    [
+      { transform: `translateX(${forward ? '24%' : '-24%'})`, opacity: 0 },
+      { transform: 'translateX(0)', opacity: 1 },
+    ],
+    { duration, easing: ease },
+  )
+}
+
+function animateReveal() {
+  const rs = ui.study
+  const s = rs?.session
+  if (!rs || !s) return
+  const q = bankById.get(s.questionIds[s.currentIndex])
+  if (!q) return
+  const st = questionUi(s, rs.reciteMode, q)
+  const stateKey = st.revealed ? (st.graded ? (st.isCorrect ? 'ok' : 'bad') : 'browse') : 'none'
+  const key = `${s.id}:${s.currentIndex}:${stateKey}`
+  const prev = rs.lastRevealKey
+  rs.lastRevealKey = key
+  if (prefersReducedMotion()) return
+  if (!st.revealed || prev !== `${s.id}:${s.currentIndex}:none`) return
+  const card = document.querySelector('.question-area .reveal-card')
+  if (!card || typeof card.animate !== 'function') return
+  const height = card.offsetHeight
+  card.style.overflow = 'hidden'
+  const anim = card.animate(
+    [
+      { height: '0px', opacity: 0, transform: 'translateY(-4px)' },
+      { height: `${height}px`, opacity: 1, transform: 'translateY(0)' },
+    ],
+    { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' },
+  )
+  const clear = () => { card.style.overflow = '' }
+  anim.onfinish = clear
+  anim.oncancel = clear
 }
 
 function ensureRouteState(route) {
@@ -578,6 +662,9 @@ function ensureStudyState(route) {
     autoNextTimer: null,
     qShownAt: performance.now(),
     lastQuestionKey: null,
+    pulse: null,
+    lastPct: null,
+    lastRevealKey: null,
   }
   ui.study = rs
   if (s && s.status === STATUS.ACTIVE) {
@@ -659,6 +746,8 @@ function renderStudy() {
   const favorite = q.i in state.favorites
   const flagged = rs.flagged.has(q.i)
   const noteExists = !!state.notes[q.i]
+  const pulse = rs.pulse && rs.pulse.qid === q.i ? rs.pulse : null
+  rs.pulse = null
 
   const modeSwitch = !examMode
     ? `<div class="segmented" role="group" aria-label="背题方式">
@@ -695,7 +784,7 @@ function renderStudy() {
     else if (!examMode && st.revealed && !st.graded) cls = 'dim'
     else if (isSelected) cls = 'sel'
     else cls = 'normal'
-    return `<button type="button" class="option ${cls}" ${clickable ? `data-action="study-option" data-value="${esc(value)}"` : 'disabled'}>
+    return `<button type="button" class="option ${cls}${pulse && pulse.value === value ? ' tap-pop' : ''}" ${clickable ? `data-action="study-option" data-value="${esc(value)}"` : 'disabled'}>
       ${letter != null ? `<span class="option-letter">${letter}</span>` : ''}
       <span class="option-text">${esc(text)}</span>
       ${showCheckbox ? `<span class="checkbox${isSelected ? ' checked' : ''}" aria-hidden="true">${isSelected ? icon('check', 16) : ''}</span>` : ''}
@@ -721,6 +810,10 @@ function renderStudy() {
   const atLast = index === total - 1
   const primaryLabel = multiPending ? '确认答案' : atLast ? '交卷' : '下一题'
   const pct = ((index + 1) / total) * 100
+  const prevPct = rs.lastPct
+  rs.lastPct = pct
+  const grow = prevPct != null && prevPct !== pct
+  const growFrom = grow && pct > 0 ? Math.max(0, prevPct / pct) : 1
 
   return `<div class="study-page">
     <div class="study-controls">
@@ -728,7 +821,7 @@ function renderStudy() {
       ${modeSwitch}
       ${actions}
     </div>
-    <div class="progress study-progress"><div class="progress-fill" style="width:${pct.toFixed(2)}%"></div></div>
+    <div class="progress study-progress"><div class="progress-fill${grow ? ' grow' : ''}" style="width:${pct.toFixed(2)}%;${grow ? `--grow-from:${growFrom.toFixed(4)};` : ''}"></div></div>
     <div class="question-area">
       <div class="question-meta">
         <span class="type-label">${Engine.QTYPE_LABEL[q.t] || ''}</span>
@@ -799,6 +892,7 @@ function gradeOrPick(q, raw) {
   const existing = s.answers[q.i]
   if (existing?.actionType === ACTION.SELECTED) return
   const correct = Engine.isCorrect(q, raw)
+  if (navigator.vibrate) { try { navigator.vibrate(12) } catch (_) { /* ignore */ } }
   s.answers[q.i] = { actionType: ACTION.SELECTED, selectedAnswer: Engine.normalizeSelected(q, raw), isCorrect: correct, answeredAt: now, dwellMs }
   rs.multiTemp.delete(q.i)
   s.lastActiveAt = now
@@ -830,8 +924,10 @@ function onOptionTap(q, value) {
     if (base.has(value)) base.delete(value)
     else base.add(value)
     rs.multiTemp.set(q.i, base)
+    rs.pulse = { qid: q.i, value }
     render({ scroll: 'keep' })
   } else {
+    rs.pulse = { qid: q.i, value }
     gradeOrPick(q, value)
   }
 }

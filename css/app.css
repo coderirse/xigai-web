@@ -449,3 +449,34 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-color-scheme: dark) {
   .snackbar { background: #e5e1e6; color: #1b1b21; }
 }
+
+/* ---------- 动效 ---------- */
+@keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheet-in { from { transform: translateY(28px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes dialog-in { from { transform: scale(.93); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes view-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes progress-grow { from { transform: scaleX(var(--grow-from, 1)); } to { transform: scaleX(1); } }
+@keyframes tap-pop { 0% { transform: scale(.96); } 55% { transform: scale(1.016); } 100% { transform: scale(1); } }
+@keyframes check-pop { 0% { transform: scale(.7); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
+
+.overlay { animation: overlay-in .18s ease both; }
+.sheet { animation: sheet-in .28s cubic-bezier(.2, .85, .25, 1) both; }
+.dialog { animation: dialog-in .2s cubic-bezier(.2, .85, .25, 1) both; }
+#main.view-enter { animation: view-in .2s ease both; }
+.progress-fill.grow { transform-origin: left center; animation: progress-grow .32s cubic-bezier(.2, .8, .2, 1) both; }
+.option { transition: transform .12s ease; }
+.option:not(:disabled):active { transform: scale(.985); }
+.option.tap-pop { animation: tap-pop .3s cubic-bezier(.2, .8, .2, 1); }
+.checkbox.checked .icon { animation: check-pop .2s ease; }
+.card-cell { transition: transform .12s ease; }
+.card-cell:active { transform: scale(.9); }
+.chip, .item-card, .subject-card, .list-item { transition: transform .12s ease, background-color .15s ease; }
+.chip:active, .item-card:active, .subject-card:active, .list-item:active { transform: scale(.985); }
+.icon-btn:not(:disabled), .btn:not(:disabled) { transition: transform .12s ease, background-color .15s ease, color .15s ease; }
+.icon-btn:not(:disabled):active { transform: scale(.92); }
+.question-ghost { will-change: transform, opacity; }
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay, .sheet, .dialog, #main.view-enter, .option.tap-pop, .progress-fill.grow, .checkbox.checked .icon { animation: none !important; }
+  .option, .card-cell, .chip, .item-card, .subject-card, .list-item, .icon-btn, .btn { transition: none !important; }
+}
