@@ -2,6 +2,7 @@
 import * as Engine from './engine.js'
 import * as Store from './store.js'
 import { icon } from './icons.js'
+import { CloudSync, consumeSyncLink, syncEndpoint } from './cloud-sync.js'
 
 const { PT, RM, ACTION, STATUS } = Engine
 
@@ -11,6 +12,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 let bank = null
 let bankById = new Map()
 let state = null
+let cloudSync = null
+let syncPoll = null
+let syncStorage
+try { syncStorage = window.localStorage } catch (_) { syncStorage = { getItem: () => null, setItem() {}, removeItem() {} } }
+const syncToken = consumeSyncLink(syncStorage, location, history)
 
 const ui = {
   boot: { phase: 'loading', error: '' },
@@ -75,9 +81,52 @@ function renderBoot() {
   app.innerHTML = `<div class="boot">${badge}<div class="spinner" aria-hidden="true"></div><div class="boot-text">正在加载…</div></div>`
 }
 
-function finishBoot() {
+function applyCloudState(next) {
+  const rs = ui.study
+  const current = rs?.session
+  let needsRoute = false
+  if (current) {
+    const synced = next.sessions.find(s => Store.sessionSyncId(s) === Store.sessionSyncId(current))
+    if (synced && synced.id === rs.sessionId && synced.status === STATUS.ACTIVE) {
+      if (synced.currentIndex !== current.currentIndex || synced.reciteMode !== rs.reciteMode) {
+        rs.multiTemp.clear()
+        if (rs.autoNextTimer) clearTimeout(rs.autoNextTimer)
+        rs.autoNextTimer = null
+        rs.qShownAt = performance.now()
+      }
+      Object.assign(current, synced)
+      next.sessions = next.sessions.map(s => s === synced ? current : s)
+      rs.reciteMode = synced.reciteMode
+    } else {
+      stopStudyRuntime(rs, { persist: false })
+      ui.study = null
+      needsRoute = true
+    }
+  }
+  state = next
+  Store.saveState(state, { silent: true })
+  if (ui.boot.phase !== 'ready') return
+  if (needsRoute) {
+    const session = Store.findSession(state, parseRoute().id)
+    if (!session) navigate('/library', { replace: true })
+    else handleRoute()
+  } else if (!ui.modal) render({ scroll: 'keep' })
+}
+
+async function finishBoot() {
   bankById = new Map(bank.questions.map((q) => [q.i, q]))
+  const localStateAvailable = Store.hasStoredState()
   state = Store.loadState()
+  if (syncToken) {
+    cloudSync?.dispose()
+    cloudSync = new CloudSync({ token: syncToken, endpoint: syncEndpoint(location), storage: syncStorage, localStateAvailable,
+      getState: () => state, applyState: applyCloudState })
+    Store.setSaveListener(() => cloudSync.schedule())
+    // On a new device a fast cloud read restores progress before rendering. Slow networks never block the page indefinitely.
+    await Promise.race([cloudSync.syncNow(), new Promise(resolve => setTimeout(resolve, 1600))])
+    if (syncPoll) clearInterval(syncPoll)
+    syncPoll = setInterval(() => { if (!document.hidden) void cloudSync?.syncNow() }, 20000)
+  }
   ui.boot = { phase: 'ready', error: '' }
   ui.restoreDismissed = false
   if (!location.hash || location.hash === '#') {
@@ -100,7 +149,7 @@ async function boot() {
     renderBoot()
     return
   }
-  finishBoot()
+  await finishBoot()
 }
 
 // ---------- 路由切换与渲染 ----------
@@ -608,6 +657,7 @@ function startConfiguredSession() {
   const now = Date.now()
   const session = {
     id: state.nextSessionId++,
+    syncId: globalThis.crypto?.randomUUID?.(),
     practiceType: cfg.mode,
     reciteMode: RM.TEST,
     questionIds: picked,
@@ -705,10 +755,12 @@ function startStudyRuntime(rs) {
   }, 5000)
 }
 
-function stopStudyRuntime(rs) {
+function stopStudyRuntime(rs, { persist = true } = {}) {
   if (!rs) return
-  accrueStudy(rs)
-  if (rs.session) Store.saveState(state)
+  if (persist) {
+    accrueStudy(rs)
+    if (rs.session) Store.saveState(state)
+  }
   if (rs.timerId) clearInterval(rs.timerId)
   if (rs.saveId) clearInterval(rs.saveId)
   if (rs.autoNextTimer) clearTimeout(rs.autoNextTimer)
@@ -1087,6 +1139,7 @@ function startSingleQuestionPractice(qid, practiceType) {
   const now = Date.now()
   const session = {
     id: state.nextSessionId++,
+    syncId: globalThis.crypto?.randomUUID?.(),
     practiceType,
     reciteMode: RM.TEST,
     questionIds: [qid],
@@ -1355,12 +1408,16 @@ function buildMenu() {
     ['menu-clear', 'delete', '清除学习数据', '删除全部错题、收藏、笔记、刷题进度与历史，不可恢复'],
   ]
   const html = items.map(([action, ic, label, desc]) => `<button type="button" class="list-item" data-action="${action}"><span class="list-icon">${icon(ic, 22)}</span><span class="list-text"><span class="list-headline">${label}</span><span class="list-desc">${desc}</span></span></button>`).join('')
-  return sheetWrap(`<h2 class="sheet-title">更多</h2><div class="sheet-sub">${esc(bank.name)} · 学习记录只保存在本机浏览器</div>${html}`, '更多')
+  const storageLabel = !cloudSync ? '学习记录保存在本机浏览器'
+    : cloudSync.status === 'connected' ? '私人云备份已连接，学习记录自动同步'
+      : cloudSync.status === 'auth' ? '私人云备份暂未连接，请使用专属链接'
+        : '学习记录已在本机保存，等待云同步'
+  return sheetWrap(`<h2 class="sheet-title">更多</h2><div class="sheet-sub">${esc(bank.name)} · ${storageLabel}</div>${html}`, '更多')
 }
 
 function buildConfirmClear() {
   const actions = `<button type="button" class="btn btn-text" data-action="close-modal">取消</button><button type="button" class="btn btn-text danger" data-action="confirm-clear">清除</button>`
-  return dialogWrap('确认清除学习数据？', '将删除全部错题、收藏、笔记、刷题进度与历史，且无法恢复。', actions)
+  return dialogWrap('确认清除学习数据？', `将删除${cloudSync ? '本机及云端的' : ''}全部错题、收藏、笔记、刷题进度与历史，且无法恢复。`, actions)
 }
 
 function buildConfirmImport() {
@@ -1371,7 +1428,7 @@ function buildConfirmImport() {
   const notes = Object.keys(st.notes || {}).length
   const hist = (st.sessions || []).filter((s) => s.status === STATUS.COMPLETED).length
   const actions = `<button type="button" class="btn btn-text" data-action="close-modal">取消</button><button type="button" class="btn btn-text" data-action="confirm-import">导入</button>`
-  return dialogWrap('导入备份？', `将用备份覆盖当前学习记录：错题 ${wrong}、收藏 ${fav}、笔记 ${notes}、历史 ${hist} 场。是否继续？`, actions)
+  return dialogWrap('导入备份？', `将用备份覆盖当前${cloudSync ? '本机及云端' : ''}学习记录：错题 ${wrong}、收藏 ${fav}、笔记 ${notes}、历史 ${hist} 场。是否继续？`, actions)
 }
 
 function modalContent(m) {
@@ -1462,6 +1519,7 @@ function applyPendingImport() {
   state = ui.pendingImport
   ui.pendingImport = null
   Store.saveState(state)
+  cloudSync?.replace()
   ui.restoreDismissed = true
   closeModal()
   showSnackbar('已恢复学习记录')
@@ -1472,6 +1530,7 @@ function resetLearningData() {
   state = Store.createInitialState()
   ui.pendingImport = null
   Store.saveState(state)
+  cloudSync?.replace()
   ui.restoreDismissed = true
   closeModal()
   showSnackbar('已清除全部学习数据')
@@ -1606,16 +1665,21 @@ function onKeydown(e) {
 
 function onVisibilityChange() {
   const rs = ui.study
-  if (!rs || !rs.session) return
   if (document.visibilityState === 'hidden') {
-    accrueStudy(rs)
-    Store.saveState(state)
-    rs.lastTick = null
+    if (rs?.session) {
+      accrueStudy(rs)
+      Store.saveState(state)
+      rs.lastTick = null
+    }
+    void cloudSync?.syncNow()
   } else {
-    if (rs.lastTick == null) rs.lastTick = performance.now()
-    const s = rs.session
-    if (s.status === STATUS.ACTIVE && s.deadlineAt > 0 && Date.now() >= s.deadlineAt) finishStudyAndGoResult(rs)
-    else updateCountdownDom()
+    if (rs?.session) {
+      if (rs.lastTick == null) rs.lastTick = performance.now()
+      const s = rs.session
+      if (s.status === STATUS.ACTIVE && s.deadlineAt > 0 && Date.now() >= s.deadlineAt) finishStudyAndGoResult(rs)
+      else updateCountdownDom()
+    }
+    void cloudSync?.syncNow()
   }
 }
 
@@ -1647,11 +1711,17 @@ document.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'import-file') onImportFile(e)
 })
 document.addEventListener('keydown', onKeydown)
-window.addEventListener('hashchange', handleRoute)
+window.addEventListener('hashchange', () => {
+  // A private link may be opened in a tab that already has the site running.
+  if (/^#sync=[A-Za-z0-9_-]{43}$/.test(location.hash)) location.reload()
+  else handleRoute()
+})
 window.addEventListener('pagehide', () => {
   const rs = ui.study
   if (rs) { accrueStudy(rs); Store.saveState(state) }
+  void cloudSync?.syncNow()
 })
+window.addEventListener('online', () => { void cloudSync?.syncNow() })
 document.addEventListener('visibilitychange', onVisibilityChange)
 
 boot()

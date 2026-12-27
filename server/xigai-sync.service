@@ -1,0 +1,21 @@
+[Unit]
+Description=Private study progress sync for xigai-web
+After=network.target
+
+[Service]
+Type=simple
+User=xigai-sync
+Group=xigai-sync
+WorkingDirectory=/opt/xigai-sync
+ExecStart=/usr/local/bin/node /opt/xigai-sync/sync-server.mjs
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/xigai-sync
+
+[Install]
+WantedBy=multi-user.target

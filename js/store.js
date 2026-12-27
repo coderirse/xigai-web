@@ -5,6 +5,24 @@ import { PT, RM, ACTION, STATUS } from './engine.js'
 
 const STATE_KEY = 'xigai.state.v1'
 const BACKUP_APP = 'xigai-web'
+let saveListener = null
+
+/** Legacy papers already have a local ID, start time and a fixed question order. */
+export function sessionSyncId(session) {
+  if (typeof session.syncId === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(session.syncId)) return session.syncId
+  let hash = 2166136261
+  for (const ch of `${session.practiceType}|${session.questionIds.join(',')}`) {
+    hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619)
+  }
+  return `legacy-${session.id}-${Math.trunc(session.startedAt)}-${(hash >>> 0).toString(16)}`
+}
+
+export function assignSyncIds(state) {
+  for (const session of state.sessions) session.syncId = sessionSyncId(session)
+  return state
+}
+
+export function setSaveListener(listener) { saveListener = listener }
 
 export function createInitialState() {
   return {
@@ -81,12 +99,23 @@ export function loadState() {
   }
 }
 
-export function saveState(state) {
+/** Missing/corrupt local data is a recovery case, never an instruction to delete the cloud snapshot. */
+export function hasStoredState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATE_KEY) || 'null')
+    return raw?.version === 1 && Array.isArray(raw.sessions) && isObj(raw.settings) &&
+      isObj(raw.favorites) && isObj(raw.notes) && isObj(raw.wrongAnswers)
+  } catch (_) { return false }
+}
+
+export function saveState(state, { silent = false } = {}) {
+  assignSyncIds(state)
   try {
     localStorage.setItem(STATE_KEY, JSON.stringify(state))
   } catch (err) {
     console.warn('保存学习记录失败：', err)
   }
+  if (!silent) saveListener?.()
 }
 
 export function clearStateStorage() {
@@ -135,7 +164,7 @@ const num = (v, def = 0) => {
 const int = (v, def = 0) => Math.trunc(num(v, def))
 
 /** 把备份/历史数据规范化成合法 state；传入 questionIds(Set) 时过滤未知题目。 */
-function sanitizeState(raw, questionIds) {
+export function sanitizeState(raw, questionIds = null) {
   if (!isObj(raw)) return null
   const known = (id) => Number.isInteger(id) && (!questionIds || questionIds.has(id))
   const state = createInitialState()
@@ -221,7 +250,7 @@ function sanitizeState(raw, questionIds) {
       ids.add(id)
       const status = [STATUS.ACTIVE, STATUS.COMPLETED, STATUS.EXPIRED, STATUS.ABANDONED].includes(int(s.status))
         ? int(s.status) : STATUS.COMPLETED
-      state.sessions.push({
+      const normalized = {
         id,
         practiceType: s.practiceType,
         reciteMode: s.reciteMode === RM.BROWSE ? RM.BROWSE : RM.TEST,
@@ -233,7 +262,9 @@ function sanitizeState(raw, questionIds) {
         accumulatedMs: Math.max(0, num(s.accumulatedMs)),
         status,
         answers,
-      })
+      }
+      normalized.syncId = sessionSyncId({ ...normalized, syncId: s.syncId })
+      state.sessions.push(normalized)
     }
   }
   const maxId = state.sessions.reduce((m, s) => Math.max(m, s.id), 0)
