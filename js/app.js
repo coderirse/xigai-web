@@ -1,8 +1,8 @@
 // 习概1722题 · 网页版刷题（从 Android Reps 刷题模块移植）
 import * as Engine from './engine.js'
-import * as Store from './store.js'
+import * as Store from './store.js?v=cloud-1'
 import { icon } from './icons.js'
-import { CloudSync, consumeSyncLink, syncEndpoint } from './cloud-sync.js'
+import { CloudSync, consumeSyncLink, syncEndpoint } from './cloud-sync.js?v=cloud-1'
 
 const { PT, RM, ACTION, STATUS } = Engine
 

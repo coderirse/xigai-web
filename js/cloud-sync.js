@@ -1,5 +1,5 @@
-import { createInitialState, sanitizeState } from './store.js'
-import { mergeProgress, sameProgress } from './sync-merge.js'
+import { createInitialState, sanitizeState } from './store.js?v=cloud-1'
+import { mergeProgress, sameProgress } from './sync-merge.js?v=cloud-1'
 
 const TOKEN_KEY = 'xigai.sync.token.v1'
 const BASE_KEY = 'xigai.sync.base.v1'

@@ -1,5 +1,5 @@
 import { ACTION, STATUS } from './engine.js'
-import { createInitialState, sessionSyncId } from './store.js'
+import { createInitialState, sessionSyncId } from './store.js?v=cloud-1'
 
 export function equal(a, b) {
   if (Object.is(a, b)) return true
