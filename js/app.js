@@ -407,7 +407,7 @@ function renderLibraryTab() {
     </button>
     <div class="home-footer">
       <div class="slogan">For LYQ</div>
-      <div class="copyright">Copyright © 2026 caeamer. All rights reserved.</div>
+      <div class="copyright">Copyright © 2027 caeamer. All rights reserved.</div>
       <div class="disclaimer">题库内容仅供复习参考</div>
     </div>
   </div>`
